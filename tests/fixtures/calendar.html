@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="th">
+<meta charset="utf-8">
+<section hidden id="gate">
+  <input type="checkbox" id="omkoi-self-certification-accept">
+</section>
+<section id="calendar">
+  <label><input name="CheckStep3" type="radio" value="target">เส้นทางบ้านมูเซอปากทาง หมู่ 5 ต.ม่อนจอง อ.อมก๋อย จ.เชียงใหม่</label>
+  <label><input name="CheckStep3" type="radio" value="other">เส้นทางอื่น</label>
+  <button class="react-calendar__navigation__label">ธันวาคม 2569</button>
+  <button class="react-calendar__navigation__next-button">›</button>
+  <div>
+    <button class="react-calendar__tile" id="day">
+      <abbr aria-label="9 ธันวาคม 2569">9</abbr>
+    </button>
+  </div>
+  <span style="color:rgb(239,68,68)">จองสิทธิ์แล้ว</span>
+  <span>ว่าง</span>
+  <button id="next" disabled>ถัดไป</button>
+</section>
+<script>
+  const month = document.querySelector('.react-calendar__navigation__label');
+  const day = document.getElementById('day');
+  document.querySelector('.react-calendar__navigation__next-button').onclick = () => {
+    month.textContent = 'มกราคม 2570';
+    day.querySelector('abbr').ariaLabel = '9 มกราคม 2570';
+  };
+  day.onclick = () => {
+    day.classList.add('react-calendar__tile--active');
+    document.getElementById('next').disabled = false;
+  };
+</script>
+</html>

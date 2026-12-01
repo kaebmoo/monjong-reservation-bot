@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="th">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>แบบจำลองออฟไลน์ของการจองม่อนจอง</title>
+<h1>ทดสอบแบบฟอร์มออฟไลน์</h1>
+<section aria-label="ข้อมูลกำหนดการจำลอง">
+  <output id="route"></output>
+  <time id="arrival"></time>
+  <time id="departure"></time>
+  <output id="participants"></output>
+  <input type="checkbox" id="overnight" aria-label="พักค้างคืน" disabled>
+  <output id="total">0.00</output>
+</section>
+<form>
+  <label>คำนำหน้า <select id="title" required><option>นาย</option></select></label>
+  <label>ชื่อ <input id="first-name" required></label>
+  <label>นามสกุล <input id="last-name" required></label>
+  <label>เลขบัตรประชาชน <input id="national-id" required pattern="[0-9]{13}" maxlength="13"></label>
+  <label>วันเกิด <input id="birth-day" type="number" min="1" max="31" required></label>
+  <label>เดือนเกิด <input id="birth-month" type="number" min="1" max="12" required></label>
+  <label>ปีเกิด พ.ศ. <input id="birth-year" type="number" min="2400" max="2700" required></label>
+  <label>เบอร์โทรศัพท์ <input id="phone" required pattern="[0-9]{10}" maxlength="10"></label>
+  <label>อีเมล <input id="email" type="email" required></label>
+  <label>ไฟล์ทดสอบ <input id="identification" type="file" required accept="image/jpeg,image/png"></label>
+  <output id="upload-status" aria-live="polite"></output>
+</form>
+<script>
+  const input = document.getElementById('identification');
+  const status = document.getElementById('upload-status');
+  input.addEventListener('change', () => {
+    const file = input.files[0];
+    const accepted = file &&
+      ['image/jpeg', 'image/png'].includes(file.type) &&
+      file.size > 0 && file.size <= 5 * 1024 * 1024;
+    status.textContent = accepted ? 'รับไฟล์ทดสอบแล้ว' : 'ไฟล์ทดสอบไม่ถูกต้อง';
+  });
+  document.querySelector('form').addEventListener('submit', event => event.preventDefault());
+</script>
+</html>

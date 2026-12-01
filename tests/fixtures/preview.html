@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="th">
+<meta charset="utf-8">
+<section id="terms1">
+  <label for="flexCheckDefault">ฉันยอมรับข้อตกลง</label>
+  <input id="flexCheckDefault" type="checkbox">
+  <button disabled>ถัดไป</button>
+</section>
+<section id="terms2" hidden>
+  <label for="flexCheckDefault2">ฉันยอมรับข้อตกลง</label>
+  <input id="flexCheckDefault2" type="checkbox">
+  <button disabled>ถัดไป</button>
+</section>
+<dialog id="certification" aria-labelledby="certification-title">
+  <h2 id="certification-title">ยืนยันและรับรองตนเองก่อนการจองเส้นทางศึกษาธรรมชาติ</h2>
+  <label for="omkoi-self-certification-accept">ข้าพเจ้าได้อ่าน รับทราบ และยืนยันข้อความข้างต้นทั้งหมด</label>
+  <input id="omkoi-self-certification-accept" type="checkbox">
+  <button disabled>ยืนยันและดำเนินการต่อ</button>
+</dialog>
+<section id="arrival" hidden>
+  <label><input type="radio" name="CheckStep3">เส้นทางบ้านมูเซอปากทาง หมู่ 5 ต.ม่อนจอง อ.อมก๋อย จ.เชียงใหม่</label>
+  <button class="react-calendar__navigation__label">ธันวาคม 2569</button>
+  <button class="react-calendar__navigation__next-button" id="arrival-month">›</button>
+  <button class="react-calendar__tile" id="arrival-day"><abbr aria-label="5 ธันวาคม 2569">5</abbr></button>
+  <div style="color: red">จองสิทธิ์แล้ว</div>
+  <button id="from-arrival" disabled>ถัดไป</button>
+</section>
+<dialog id="arrival-notice">
+  <p>เมื่อจองสิทธิ์เข้าศึกษาธรรมชาติแล้ว จะไม่สามารถเปลี่ยนแปลงวันและรายชื่อในการเข้าศึกษาธรรมชาติได้</p>
+  <button id="accept-arrival">ยอมรับ</button>
+</dialog>
+<section id="traveler" hidden>
+  <h2>กรอกข้อมูลผู้ลงทะเบียน</h2>
+  <label for="ชื่อ">ชื่อ</label><input id="ชื่อ">
+  <label for="นามสกุล">นามสกุล</label><input id="นามสกุล">
+  <label for="เลขบัตรประชาชน">เลขบัตรประชาชน</label><input id="เลขบัตรประชาชน">
+  <label for="เบอร์โทรศัพท์">เบอร์โทรศัพท์</label><input id="เบอร์โทรศัพท์">
+  <div class="cursor-pointer" id="title"><div>คำนำหน้า</div></div>
+  <div id="titles" hidden><div id="select-title">นาย</div></div>
+  <button id="date-opener">เลือกวันที่</button>
+  <div class="react-calendar" id="birthday" hidden>
+    <button aria-label="เลือกเดือนและปี" id="birth-label">ธันวาคม 2562</button>
+    <button class="react-calendar__navigation__prev-button" id="birth-prev">‹</button>
+    <section id="birth-years" hidden></section>
+    <section id="birth-months" hidden></section>
+    <section id="birth-days" hidden>
+      <button class="react-calendar__tile" id="birth-day">29</button>
+    </section>
+  </div>
+  <input type="file" id="inputGroupFile1" accept=".png, .jpg, .jpeg" hidden>
+  <img alt="ตัวอย่างเอกสารประจำตัว" id="attachment" hidden>
+  <button id="validate">ตรวจสอบ</button>
+  <button id="from-form" disabled>ถัดไป</button>
+</section>
+<section id="services" hidden>
+  <h2>5. เลือกบริการที่ต้องการ</h2>
+  <label><input type="checkbox" id="rental">อุปกรณ์เช่า</label>
+  <button id="from-services">ถัดไป</button>
+</section>
+<section id="final" hidden>
+  <h2>6. ยืนยันการจอง</h2>
+  <input placeholder="กรอกอีเมล">
+  <button id="submit">ยืนยันการจอง</button>
+</section>
+<script>
+  const el = id => document.getElementById(id);
+  for (const number of [1, 2]) {
+    const box = el(number === 1 ? "flexCheckDefault" : "flexCheckDefault2");
+    const next = el("terms" + number).querySelector("button");
+    box.onchange = () => next.disabled = !box.checked;
+    next.onclick = () => {
+      el("terms" + number).hidden = true;
+      if (number === 1) el("terms2").hidden = false;
+      else el("certification").showModal();
+    };
+  }
+  const certificate = el("omkoi-self-certification-accept");
+  const certify = el("certification").querySelector("button");
+  certificate.onchange = () => certify.disabled = !certificate.checked;
+  certify.onclick = () => {
+    el("certification").close();
+    el("arrival").hidden = false;
+  };
+  el("arrival-month").onclick = () => {
+    el("arrival").querySelector(".react-calendar__navigation__label").textContent = "มกราคม 2570";
+    el("arrival-day").querySelector("abbr").ariaLabel = "5 มกราคม 2570";
+  };
+  el("arrival-day").onclick = () => {
+    el("arrival-day").classList.add("react-calendar__tile--active");
+    setTimeout(() => el("from-arrival").disabled = false, 350);
+  };
+  el("from-arrival").onclick = () => {
+    el("arrival-notice").showModal();
+  };
+  el("accept-arrival").onclick = () => {
+    el("arrival-notice").close();
+    el("arrival").hidden = true;
+    el("traveler").hidden = false;
+  };
+  let birthView = 0;
+  const renderYears = start => {
+    el("birth-label").textContent = start + " – " + (start + 9);
+    const years = el("birth-years");
+    years.replaceChildren();
+    years.hidden = false;
+    for (let year = start; year < start + 10; year++) {
+      const button = document.createElement("button");
+      button.textContent = year;
+      button.onclick = () => {
+        years.hidden = true;
+        el("birth-months").hidden = false;
+        el("birth-label").textContent = year;
+      };
+      years.appendChild(button);
+    }
+  };
+  el("date-opener").onclick = () => el("birthday").hidden = false;
+  el("birth-label").onclick = () => {
+    birthView++;
+    if (birthView === 2) renderYears(2553);
+  };
+  el("birth-prev").onclick = () => renderYears(2543);
+  for (let month = 1; month <= 12; month++) {
+    const button = document.createElement("button");
+    button.className = "react-calendar__year-view__months__month";
+    button.textContent = month;
+    button.onclick = () => {
+      if (month !== 2) return;
+      el("birth-months").hidden = true;
+      el("birth-days").hidden = false;
+    };
+    el("birth-months").appendChild(button);
+  }
+  el("birth-day").onclick = () => {
+    el("date-opener").textContent = "29 / ก.พ. / 2543";
+    el("birthday").hidden = true;
+  };
+  el("title").onclick = () => el("titles").hidden = false;
+  el("select-title").onclick = () => {
+    el("title").firstElementChild.textContent = "นาย";
+    el("titles").hidden = true;
+  };
+  el("inputGroupFile1").onchange = () => {
+    const file = el("inputGroupFile1").files[0];
+    el("attachment").src = URL.createObjectURL(file);
+    el("attachment").hidden = false;
+  };
+  el("validate").onclick = () => {
+    el("from-form").disabled = el("attachment").hidden ||
+      ["ชื่อ", "นามสกุล", "เลขบัตรประชาชน", "เบอร์โทรศัพท์"].some(id => !el(id).value);
+  };
+  el("from-form").onclick = () => {
+    el("traveler").hidden = true;
+    el("services").hidden = false;
+  };
+  el("from-services").onclick = () => {
+    el("services").hidden = true;
+    el("final").hidden = false;
+  };
+  el("submit").onclick = () => document.body.dataset.submitted = "true";
+</script>

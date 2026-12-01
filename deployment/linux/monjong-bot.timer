@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Mon Jong at 08:00 Bangkok time
+
+[Timer]
+OnCalendar=Mon,Tue,Thu,Fri,Sat,Sun *-*-* @TIME@ Asia/Bangkok
+AccuracySec=1s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

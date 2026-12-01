@@ -1,0 +1,25 @@
+reservation:
+  url: "https://wildlifesanctuaryfca16.com/omkoi/reservation"
+  route: "เส้นทางบ้านมูเซอปากทาง หมู่ 5 ต.ม่อนจอง อ.อมก๋อย จ.เชียงใหม่"
+  start_date: "2027-01-09"
+  end_date: "2027-01-10"
+  participants: 1
+  overnight: true
+  max_total_price: null
+
+execution:
+  mode: "CHECK_ONLY"
+  timezone: "Asia/Bangkok"
+  check_time: "08:00:00"
+  headless: true
+  retry_limit: 2
+  retry_delay_seconds: 10
+  step_delay_seconds: 1.0
+  stop_after_success: true
+
+notification:
+  telegram_enabled: true
+  notify_on_available: true
+  notify_on_success: true
+  notify_on_error: true
+  notify_on_unavailable: false

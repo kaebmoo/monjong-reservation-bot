@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the Mon Jong reservation site
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=:/bin/bash @RUN@ scheduled
+SuccessExitStatus=2
