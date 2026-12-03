@@ -1,10 +1,13 @@
 import asyncio
+from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from playwright.async_api import async_playwright
 
 from monjong_bot.availability import QUOTA_PATH, month_number, visible_calendar
+from monjong_bot.browser import prepared_calendar
 from monjong_bot.config import URL
 from monjong_bot.state import Reason, State
 
@@ -97,3 +100,59 @@ def test_site_quota_for_the_configured_arrival(plan, remaining, checked_date, ex
 
     result = asyncio.run(run())
     assert (result.state, result.reason) == (expected, reason)
+
+
+def test_prepared_calendar_switches_dates_on_the_same_page_and_reads_fresh_quota(plan, monkeypatch):
+    async def run():
+        dates = []
+        page_count = 0
+
+        @asynccontextmanager
+        async def mock_browser(*, headless):
+            nonlocal page_count
+            page_count += 1
+            async with async_playwright() as pw:
+                browser = await pw.chromium.launch(chromium_sandbox=True)
+                page = await browser.new_page(offline=True)
+                page.set_default_timeout(1200)
+                await page.route(URL, lambda route: route.fulfill(
+                    content_type="text/html", body=FIXTURE.read_text(encoding="utf-8"),
+                ))
+
+                async def quota(route):
+                    requested = parse_qs(urlsplit(route.request.url).query)["start_date"][0]
+                    dates.append(requested)
+                    remaining = int(requested.endswith("10") or dates.count("2027-01-09") > 1)
+                    await route.fulfill(json={"data": {"qty_reserve": remaining}})
+
+                await page.route(f"**{QUOTA_PATH}*", quota)
+                yield page
+
+        async def add_other_day(page):
+            await page.evaluate("""(endpoint) => {
+                const other = document.createElement('button');
+                other.className = 'react-calendar__tile';
+                other.innerHTML = '<abbr aria-label="10 มกราคม 2570">10</abbr>';
+                day.after(other);
+                let selected = null;
+                for (const [tile, date] of [[day, '2027-01-09'], [other, '2027-01-10']]) {
+                    tile.onclick = async () => {
+                        if (selected === tile) return;
+                        selected?.classList.remove('react-calendar__tile--active');
+                        tile.classList.add('react-calendar__tile--active');
+                        selected = tile;
+                        const reply = await fetch(endpoint + '?start_date=' + date);
+                        document.getElementById('next').disabled = (await reply.json()).data.qty_reserve === 0;
+                    };
+                }
+            }""", QUOTA_PATH)
+
+        monkeypatch.setattr("monjong_bot.browser.official_page", mock_browser)
+        async with prepared_calendar(plan, add_other_day) as (_, check):
+            assert dates == []
+            assert (await check()).state is State.UNAVAILABLE
+            assert (await check()).state is State.AVAILABLE
+        assert page_count == 1
+        assert dates == ["2027-01-09", "2027-01-10", "2027-01-09"]
+
+    asyncio.run(run())

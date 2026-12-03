@@ -12,6 +12,7 @@ REASONS = {
     Reason.AGREEMENT: "กรุณาเปิดเว็บและอ่านข้อตกลงกับรับรองตนเองเพื่อดูปฏิทิน",
     Reason.CHALLENGE: "กรุณาดำเนินขั้นตอนยืนยันตัวตนบนเว็บไซต์",
     Reason.LIVE_BOOKING_DISABLED: "กรุณาจองด้วยตนเองบนเว็บไซต์",
+    Reason.RATE_LIMIT: "เว็บไซต์จำกัดความถี่ (HTTP 429) บอตจะเช็กต่อเมื่อครบเวลาที่เว็บกำหนดและยังอยู่ในรอบตรวจ",
     Reason.STAY_UNVERIFIED: "ปฏิทินยังยืนยันวันเดินทางกลับไม่ได้",
     Reason.UNCERTAIN: "กรุณาตรวจสอบรายการเดิมในหน้าตรวจสอบใบลงทะเบียน",
 }
@@ -69,6 +70,23 @@ class Telegram:
             text += f"\n{REASONS[result.reason]}"
         if result.state in (State.AVAILABLE, State.MANUAL_ACTION_REQUIRED, State.SUBMISSION_UNKNOWN, State.UNKNOWN):
             text += f"\n{URL}"
+        await self.send(text)
+
+    async def notify_handoff(
+        self, reservation: Reservation, *, ready: bool, window_minutes: int, failure_reason: Reason = Reason.NONE,
+    ) -> None:
+        if not (self.settings.telegram_enabled and self.settings.notify_on_available):
+            return
+        dates = f"{reservation.start_date:%d/%m/%Y} – {reservation.end_date:%d/%m/%Y}"
+        if ready:
+            text = (
+                f"ม่อนจอง {dates} ถึงหน้าทบทวนแล้ว\n"
+                f"เปิดหน้าต่าง Chromium ที่บอตเตรียมไว้บน Mac ภายใน {window_minutes} นาที "
+                "ตรวจข้อมูลและค่าใช้จ่าย แล้วรับทราบเงื่อนไข ทำ reCAPTCHA และกดยืนยันการจองด้วยตัวเอง"
+            )
+        else:
+            step = "ถึงหน้าทบทวนแต่ reCAPTCHA ไม่แสดง" if failure_reason is Reason.RECAPTCHA_UNAVAILABLE else "เตรียมหน้าทบทวนไม่สำเร็จ"
+            text = f"ม่อนจอง {dates} พบที่ว่าง {step} กรุณาเปิดเว็บทางการในเบราว์เซอร์ปกติเพื่อจองเอง\n{URL}"
         await self.send(text)
 
 

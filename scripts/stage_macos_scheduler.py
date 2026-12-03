@@ -11,12 +11,14 @@ from tempfile import mkdtemp
 from dotenv import set_key
 
 from monjong_bot.cli import config_path
-from monjong_bot.config import load_config, load_environment
+from monjong_bot.config import Traveler, handoff_enabled, load_config, load_environment, load_traveler
 from monjong_bot.security import private_directory
+from monjong_bot.upload import load_configured_document
 
 SCHEDULE_SETTINGS = (
     "CHECK_ACCEPT_TERMS",
     "CHECK_CONFIRM_SELF_CERTIFICATION",
+    "CHECK_HANDOFF_DATE",
     "TELEGRAM_BOT_TOKEN",
     "TELEGRAM_CHAT_ID",
 )
@@ -29,9 +31,13 @@ def stage(runtime: Path) -> Path:
     private_directory(runtime / "logs")
 
     settings = config_path(None)
-    load_config(settings)
+    config = load_config(settings)
     env_path = Path(os.environ.get("MONJONG_ENV_FILE", ".env"))
     env = load_environment(env_path, required="MONJONG_ENV_FILE" in os.environ)
+    document = None
+    if handoff_enabled(config.reservation, env):
+        load_traveler(env)
+        document = load_configured_document(env)
     release = Path(mkdtemp(prefix="release-", dir=runtime))
     try:
         # APFS clones keep the installed browser fast to deploy and independent of Documents.
@@ -50,6 +56,14 @@ def stage(runtime: Path) -> Path:
         dotenv.touch(mode=0o600, exist_ok=False)
         for name in SCHEDULE_SETTINGS:
             if name in env:
+                set_key(dotenv, name, env[name])
+        if document is not None:
+            attachment = release / document.name
+            attachment.touch(mode=0o600, exist_ok=False)
+            attachment.write_bytes(document.content)
+            set_key(dotenv, "ID_CARD_FILE_PATH", str(attachment))
+            for field in Traveler.model_fields:
+                name = f"TRAVELER_{field.upper()}"
                 set_key(dotenv, name, env[name])
 
         source_db = Path("private/reservations.sqlite3")

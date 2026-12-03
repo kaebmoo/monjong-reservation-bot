@@ -18,6 +18,7 @@ URL = "https://wildlifesanctuaryfca16.com/omkoi/reservation"
 MUSER_ROUTE = "เส้นทางบ้านมูเซอปากทาง หมู่ 5 ต.ม่อนจอง อ.อมก๋อย จ.เชียงใหม่"
 PULING_ROUTE = "เส้นทางบ้านห้วยปูลิง หมู่ 3 ต.ม่อนจอง อ.อมก๋อย จ.เชียงใหม่"
 TZ = ZoneInfo("Asia/Bangkok")
+CALENDAR_PREPARE_LEAD = timedelta(minutes=1)
 
 
 class Mode(StrEnum):
@@ -150,3 +151,11 @@ def load_traveler(env: dict[str, str], *, require_email: bool = True) -> Travele
     if require_email and traveler.email is None:
         raise ConfigurationError("Set TRAVELER_EMAIL in .env.")
     return traveler
+
+
+def handoff_enabled(reservation: Reservation, env: dict[str, str]) -> bool:
+    return (
+        env.get("CHECK_HANDOFF_DATE") == reservation.start_date.isoformat()
+        and env.get("CHECK_ACCEPT_TERMS") == "true"
+        and env.get("CHECK_CONFIRM_SELF_CERTIFICATION") == "true"
+    )

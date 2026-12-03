@@ -191,19 +191,12 @@ async def fill_traveler(page: Page, traveler: Traveler, document: Document, step
     await advance(page, Reason.FORM, step_delay_seconds)
 
 
-async def prepare(
-    page: Page, trip: Reservation, traveler: Traveler, document: Document, *,
-    accept_terms: bool, confirm_self_certification: bool, review: bool = False, step_delay_seconds: float = 0,
+async def prepare_selected_date(
+    page: Page, traveler: Traveler, document: Document, *,
+    accept_terms: bool, review: bool, step_delay_seconds: float,
     service_quotes: ServiceQuotes | None = None,
 ) -> Result:
     try:
-        await open_calendar(
-            page, accept_terms=accept_terms, confirm_self_certification=confirm_self_certification,
-            step_delay_seconds=step_delay_seconds,
-        )
-        result = await inspect_arrival(page, trip, arrival_only=True)
-        if result.state is not State.AVAILABLE:
-            return result
         await open_traveler_form(page, accept_terms=accept_terms, step_delay_seconds=step_delay_seconds)
         await fill_traveler(page, traveler, document, step_delay_seconds)
         services = page.get_by_text(re.compile(r"^5\.\s*เลือกบริการที่ต้องการ$")).filter(visible=True)
@@ -233,6 +226,29 @@ async def prepare(
         return exc.result
     except PlaywrightTimeout:
         return Result(State.UNKNOWN, Reason.FORM)
+
+
+async def prepare(
+    page: Page, trip: Reservation, traveler: Traveler, document: Document, *,
+    accept_terms: bool, confirm_self_certification: bool, review: bool = False, step_delay_seconds: float = 0,
+    service_quotes: ServiceQuotes | None = None,
+) -> Result:
+    try:
+        await open_calendar(
+            page, accept_terms=accept_terms, confirm_self_certification=confirm_self_certification,
+            step_delay_seconds=step_delay_seconds,
+        )
+        result = await inspect_arrival(page, trip, arrival_only=True)
+    except StopWorkflow as exc:
+        return exc.result
+    except PlaywrightTimeout:
+        return Result(State.UNKNOWN, Reason.FORM)
+    if result.state is not State.AVAILABLE:
+        return result
+    return await prepare_selected_date(
+        page, traveler, document, accept_terms=accept_terms, review=review,
+        step_delay_seconds=step_delay_seconds, service_quotes=service_quotes,
+    )
 
 
 async def run_preview(

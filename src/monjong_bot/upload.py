@@ -32,3 +32,9 @@ def load_document(path: Path) -> Document:
     if len(content) > MAX_SIMULATION_SIZE or not content.startswith(signature) or content == signature:
         raise ConfigurationError("The identification image must match its extension and be at most 5 MiB.")
     return Document(f"identification{path.suffix.lower()}", mime_type, content)
+
+
+def load_configured_document(env: dict[str, str]) -> Document:
+    if not env.get("ID_CARD_FILE_PATH"):
+        raise ConfigurationError("Set ID_CARD_FILE_PATH in .env.")
+    return load_document(Path(env["ID_CARD_FILE_PATH"]).expanduser())

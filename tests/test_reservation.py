@@ -159,6 +159,8 @@ def test_retry_header(status, header, delay):
     with pytest.raises(TemporaryError) as issue:
         check_http(status, header)
     assert issue.value.delay == delay
+    assert issue.value.status == status
+    assert issue.value.reason is (Reason.RATE_LIMIT if status == 429 else Reason.NETWORK)
     assert retry_after("Wed, 21 Oct 2015 07:28:00 GMT") == 0
 
 
@@ -174,7 +176,7 @@ def test_network_retries_are_bounded(monkeypatch):
 def test_rate_limit_without_a_short_retry_after_stops(monkeypatch):
     sleep = AsyncMock()
     monkeypatch.setattr("monjong_bot.browser.asyncio.sleep", sleep)
-    check = AsyncMock(side_effect=TemporaryError(300))
-    assert asyncio.run(with_retries(check, 3, 10)).state is State.ERROR
+    check = AsyncMock(side_effect=TemporaryError(300, status=429))
+    assert asyncio.run(with_retries(check, 3, 10)) == Result(State.ERROR, Reason.RATE_LIMIT)
     assert check.await_count == 1
     sleep.assert_not_awaited()

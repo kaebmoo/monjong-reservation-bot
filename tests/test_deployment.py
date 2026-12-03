@@ -8,26 +8,27 @@ from pathlib import Path
 
 import pytest
 from dotenv import dotenv_values
+from monjong_bot.simulation import TEST_DOCUMENT, TEST_TRAVELER
 
 ROOT = Path(__file__).resolve().parents[1]
 RENDERER = ROOT / "scripts/render_scheduler.py"
 
 
 @pytest.mark.parametrize("platform", ["macos", "linux"])
-def test_default_schedulers_run_headless_check_at_eight(tmp_path, platform):
+def test_default_schedulers_run_calendar_preparation_before_eight(tmp_path, platform):
     subprocess.run([sys.executable, str(RENDERER), platform, str(tmp_path)], cwd=ROOT, check=True)
     runner = str(ROOT / "scripts/run.sh")
     if platform == "macos":
         plist = plistlib.loads((tmp_path / "com.monjong.reservation.plist").read_bytes())
         assert plist["ProgramArguments"] == [runner, "scheduled"]
         assert plist["StartCalendarInterval"] == [
-            {"Weekday": day, "Hour": 8, "Minute": 0} for day in (0, 1, 2, 4, 5, 6)
+            {"Weekday": day, "Hour": 7, "Minute": 59} for day in (0, 1, 2, 4, 5, 6)
         ]
         assert "RunAtLoad" not in plist
     else:
         timer = (tmp_path / "monjong-bot.timer").read_text()
         service = (tmp_path / "monjong-bot.service").read_text()
-        assert "OnCalendar=Mon,Tue,Thu,Fri,Sat,Sun *-*-* 08:00:00 Asia/Bangkok" in timer
+        assert "OnCalendar=Mon,Tue,Thu,Fri,Sat,Sun *-*-* 07:59:00 Asia/Bangkok" in timer
         assert "AccuracySec=1s" in timer and "Persistent=false" in timer
         assert f'ExecStart=:/bin/bash "{runner}" scheduled' in service
 
@@ -55,7 +56,8 @@ def test_launchd_runtime_uses_private_scheduler_storage(tmp_path):
     ]
 
 
-def test_mac_stage_copies_scheduler_settings_and_retains_existing_history(tmp_path, monkeypatch):
+@pytest.mark.parametrize("handoff", [False, True])
+def test_mac_stage_copies_scheduler_settings_and_retains_existing_history(tmp_path, monkeypatch, handoff):
     import subprocess as subprocess_module
 
     project = tmp_path / "repo"
@@ -67,16 +69,33 @@ def test_mac_stage_copies_scheduler_settings_and_retains_existing_history(tmp_pa
     with sqlite3.connect(source_db) as db:
         db.execute("CREATE TABLE test (value TEXT)")
     env = project / ".env"
-    env.write_text("CHECK_ACCEPT_TERMS=true\nTELEGRAM_CHAT_ID=123\nTRAVELER_NATIONAL_ID=synthetic\nID_CARD_FILE_PATH=synthetic.png\n")
+    card = project / "private/synthetic.png"
+    card.write_bytes(TEST_DOCUMENT.content)
+    card.chmod(0o600)
+    traveler = {f"TRAVELER_{key.upper()}": str(value) for key, value in TEST_TRAVELER.items()}
+    settings = {"CHECK_ACCEPT_TERMS": "true", "TELEGRAM_CHAT_ID": "123"}
+    if handoff:
+        settings |= {"CHECK_HANDOFF_DATE": "2027-01-09", "CHECK_CONFIRM_SELF_CERTIFICATION": "true"}
+    env.write_text("\n".join(f"{name}={value}" for name, value in (
+        settings | traveler | {"ID_CARD_FILE_PATH": card, "UNRELATED_SETTING": "synthetic"}
+    ).items()))
     env.chmod(0o600)
-    for name in ("MONJONG_ENV_FILE", "CHECK_ACCEPT_TERMS", "CHECK_CONFIRM_SELF_CERTIFICATION", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"):
+    for name in (*settings, *traveler, "MONJONG_ENV_FILE", "CHECK_HANDOFF_DATE", "CHECK_CONFIRM_SELF_CERTIFICATION",
+                 "TELEGRAM_BOT_TOKEN", "ID_CARD_FILE_PATH"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.chdir(project)
     monkeypatch.setattr(subprocess_module, "run", lambda args, check: shutil.copytree(args[-2], args[-1]))
     stage = runpy.run_path(str(ROOT / "scripts/stage_macos_scheduler.py"))["stage"]
     base = tmp_path / "installed"
     release = stage(base)
-    assert dotenv_values(release / ".env") == {"CHECK_ACCEPT_TERMS": "true", "TELEGRAM_CHAT_ID": "123"}
+    attachment = release / "identification.png"
+    expected = settings | (traveler | {"ID_CARD_FILE_PATH": str(attachment)} if handoff else {})
+    assert dotenv_values(release / ".env") == expected
+    assert (release / ".env").stat().st_mode & 0o777 == 0o600
+    assert attachment.exists() is handoff
+    if handoff:
+        assert attachment.read_bytes() == TEST_DOCUMENT.content
+        assert attachment.stat().st_mode & 0o777 == 0o600
     assert not (release / "browser-data/user-profile").exists()
     assert not (release / "private").exists()
     with sqlite3.connect(base / "private/reservations.sqlite3") as db:

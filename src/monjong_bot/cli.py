@@ -10,24 +10,27 @@ from functools import partial
 from pathlib import Path
 from time import monotonic
 
-from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout
 
-from .browser import TemporaryError, live_check, with_retries
+from .browser import ServiceQuotes, TemporaryError, live_check, prepared_calendar, with_retries
 from .config import (
-    TZ, Mode, configured_mode, load_config, load_environment, load_traveler, require_auto_book,
+    CALENDAR_PREPARE_LEAD, TZ, Mode, configured_mode, handoff_enabled, load_config, load_environment, load_traveler,
+    require_auto_book,
 )
 from .logging_config import configure_logging
 from .notification import Telegram
-from .preview import open_calendar, run_preview
-from .reservation import execute
+from .preview import open_calendar, prepare_selected_date, run_preview
+from .reservation import StopWorkflow, calendar_rule, execute, record
 from .security import ConfigurationError
 from .simulation import offline_session
 from .state import AlreadyRunning, Reason, Result, State, StateConflict, Store
-from .upload import load_document
+from .upload import load_configured_document
 
 LOGGER = logging.getLogger("monjong_bot")
-MORNING_ATTEMPTS = 3
-MORNING_INTERVAL = 60
+MORNING_POLL_SECONDS = 15
+MORNING_WINDOW_SECONDS = 180
+HANDOFF_WINDOW_MINUTES = 30
+RECAPTCHA_WAIT_MS = 15_000
 
 
 def parser() -> argparse.ArgumentParser:
@@ -67,7 +70,7 @@ def parser() -> argparse.ArgumentParser:
         command = commands.add_parser(name)
         command.add_argument("--dry-run", action="store_true", help="Read offline simulation history")
     commands.add_parser("test-notification", help="Send one test message to the configured Telegram chat")
-    commands.add_parser("scheduled", help="Start the morning read-only checks, except on Wednesdays")
+    commands.add_parser("scheduled", help="Check the morning quota and prepare an authorized manual handoff")
     return root
 
 
@@ -78,10 +81,14 @@ def config_path(value: Path | None) -> Path:
     return local if local.exists() else Path("config/config.example.yaml")
 
 
-def schedule_due(now: datetime, at) -> bool:
+def scheduled_start(now: datetime, at) -> datetime | None:
     now = now.astimezone(TZ)
-    target = datetime.combine(now.date(), at, tzinfo=TZ)
-    return now.weekday() != 2 and timedelta(0) <= now - target < timedelta(minutes=1)
+    today = datetime.combine(now.date(), at, tzinfo=TZ)
+    for offset in (0, 1, -1):
+        target = today + timedelta(days=offset)
+        if now.weekday() != 2 and target.weekday() != 2 and -CALENDAR_PREPARE_LEAD <= now - target < timedelta(minutes=1):
+            return target
+    return None
 
 
 def show(result: Result) -> int:
@@ -94,30 +101,69 @@ def show(result: Result) -> int:
     return 0
 
 
-async def morning_checks(execute_once, notify) -> Result:
+async def morning_checks(execute_once, notify, *, window_seconds: float = MORNING_WINDOW_SECONDS) -> Result:
     seen = set()
-    for attempt in range(MORNING_ATTEMPTS):
-        started = monotonic()
+    deadline = monotonic() + window_seconds
+    while True:
         result, server_delay = await execute_once()
         key = (result.state, result.reason)
         if key not in seen:
             await notify(result)
             seen.add(key)
         if (
-            attempt == MORNING_ATTEMPTS - 1
-            or server_delay > 120
-            or result.state in {State.SUCCESS, State.SUBMISSION_UNKNOWN, State.EXPIRED, State.MANUAL_ACTION_REQUIRED}
+            result.state in {State.AVAILABLE, State.SUCCESS, State.SUBMISSION_UNKNOWN, State.EXPIRED, State.MANUAL_ACTION_REQUIRED}
             or result.reason in {Reason.WEDNESDAY, Reason.LEAD_TIME}
         ):
             return result
-        await asyncio.sleep(max(MORNING_INTERVAL - (monotonic() - started), server_delay, 0))
-    raise AssertionError("The morning run must make at least one check.")
+        remaining = deadline - monotonic()
+        if server_delay > 0 and server_delay >= remaining:
+            LOGGER.info("MORNING_CHECK_STOP reason=SERVER_WAIT_EXCEEDS_WINDOW")
+            return result
+        if remaining > 0:
+            await asyncio.sleep(min(remaining, max(MORNING_POLL_SECONDS, server_delay)))
+        if monotonic() >= deadline:
+            LOGGER.info("MORNING_CHECK_WINDOW_COMPLETE")
+            return result
+
+
+async def manual_handoff(page, plan, traveler, document, quotes, store, telegram, step_delay_seconds):
+    try:
+        result = await prepare_selected_date(
+            page, traveler, document, accept_terms=True, review=True,
+            step_delay_seconds=step_delay_seconds, service_quotes=quotes,
+        )
+        if result.state is State.PREVIEW_COMPLETE:
+            widget = page.locator('iframe[src*="/recaptcha/"][src*="/anchor"]:visible').first.content_frame
+            try:
+                await widget.get_by_role("checkbox").first.wait_for(state="visible", timeout=RECAPTCHA_WAIT_MS)
+            except PlaywrightTimeout:
+                raise StopWorkflow(State.MANUAL_ACTION_REQUIRED, Reason.RECAPTCHA_UNAVAILABLE) from None
+            closed = asyncio.Event()
+            page.on("close", lambda _: closed.set())
+            # Review is complete. Hand back normal browser traffic and leave all page actions to the operator.
+            await page.context.unroute_all(behavior="wait")
+            if page.is_closed():
+                raise StopWorkflow(State.UNKNOWN, Reason.REVIEW)
+            result = record(store, Result(State.MANUAL_ACTION_REQUIRED, Reason.REVIEW_READY))
+            await telegram.notify_handoff(plan, ready=True, window_minutes=HANDOFF_WINDOW_MINUTES)
+            try:
+                await asyncio.wait_for(closed.wait(), timeout=HANDOFF_WINDOW_MINUTES * 60)
+            except TimeoutError:
+                pass
+            return result
+    except StopWorkflow as exc:
+        result = exc.result
+    except PlaywrightError:
+        result = Result(State.UNKNOWN, Reason.REVIEW)
+    await telegram.notify_handoff(plan, ready=False, window_minutes=HANDOFF_WINDOW_MINUTES, failure_reason=result.reason)
+    return record(store, result)
 
 
 async def dispatch(args: argparse.Namespace) -> int:
     config = load_config(config_path(args.config))
     command = args.command
-    if command == "scheduled" and not schedule_due(datetime.now(TZ), config.execution.check_time):
+    check_at = scheduled_start(datetime.now(TZ), config.execution.check_time) if command == "scheduled" else None
+    if command == "scheduled" and check_at is None:
         return 0
     if command in ("status", "history"):
         store = Store(args.state_dir, config.reservation, simulation=args.dry_run)
@@ -132,9 +178,7 @@ async def dispatch(args: argparse.Namespace) -> int:
     env = load_environment(env_path or Path(".env"), required=env_path is not None or command == "preview")
     if command == "preview":
         traveler = load_traveler(env, require_email=False)
-        if not env.get("ID_CARD_FILE_PATH"):
-            raise ConfigurationError("Set ID_CARD_FILE_PATH in .env.")
-        document = load_document(Path(env["ID_CARD_FILE_PATH"]).expanduser())
+        document = load_configured_document(env)
         if args.validate_only:
             print("PREVIEW_CONFIG_VALID")
             return 0
@@ -160,10 +204,12 @@ async def dispatch(args: argparse.Namespace) -> int:
         if mode is Mode.AUTO_BOOK:
             require_auto_book(config, env)
             load_traveler(env)
-            if not env.get("ID_CARD_FILE_PATH"):
-                raise ConfigurationError("Set ID_CARD_FILE_PATH.")
-            load_document(Path(env["ID_CARD_FILE_PATH"]).expanduser())
+            load_configured_document(env)
             print("AUTO_BOOK validation is local. The live connector awaits verification.")
+        if handoff_enabled(config.reservation, env):
+            load_traveler(env)
+            load_configured_document(env)
+            print("MANUAL_HANDOFF_CONFIG_VALID")
         print(f"CONFIG_VALID {mode}")
         return 0
 
@@ -215,25 +261,76 @@ async def dispatch(args: argparse.Namespace) -> int:
         limit = 0 if wait_seconds else config.execution.retry_limit
         return await with_retries(attempt, limit, config.execution.retry_delay_seconds)
 
-    if command == "scheduled":
-        async def execute_once():
-            server_delay = 0
-
-            async def scheduled_attempt():
-                nonlocal server_delay
-                try:
-                    return await attempt()
-                except TemporaryError as exc:
-                    server_delay = exc.delay
-                    return Result(State.ERROR, Reason.NETWORK)
-
-            result = await execute(store, plan, Mode.CHECK_ONLY, scheduled_attempt)
-            return result, server_delay
-
+    if check_at is not None:
         before = store.status()
         if before.state in {State.SUCCESS, State.SUBMISSION_UNKNOWN, State.EXPIRED}:
             return show(before)
-        result = await morning_checks(execute_once, partial(telegram.notify, plan))
+        notify = partial(telegram.notify, plan)
+        try:
+            if before.state is State.SUBMITTING or calendar_rule(plan, check_at.date()) is not None:
+                result = await execute(store, plan, Mode.CHECK_ONLY, attempt, now=check_at.date())
+                await notify(result)
+                return show(result)
+
+            handoff = handoff_enabled(plan, env)
+            quotes = None
+            if handoff:
+                for flag in ("DEBUG", "PWDEBUG"):
+                    os.environ.pop(flag, None)
+                try:
+                    traveler = load_traveler(env)
+                    document = load_configured_document(env)
+                    quotes = ServiceQuotes(plan, traveler)
+                except ConfigurationError:
+                    LOGGER.warning("MANUAL_HANDOFF_CONFIG_INVALID")
+
+            async def notify_during_checks(result):
+                if not handoff or result.state is not State.AVAILABLE:
+                    await notify(result)
+
+            async with prepared_calendar(plan, enter_calendar, service_quotes=quotes) as (page, read):
+                LOGGER.info("CALENDAR_READY target_time=%s", check_at.isoformat())
+                while (delay := (check_at - datetime.now(TZ)).total_seconds()) > 0:
+                    await asyncio.sleep(delay)
+                if datetime.now(TZ) >= check_at + timedelta(minutes=1):
+                    raise StopWorkflow(State.UNKNOWN, Reason.CALENDAR_UNVERIFIED)
+
+                async def execute_once():
+                    server_delay = 0
+
+                    async def read_once():
+                        nonlocal server_delay
+                        try:
+                            return await read()
+                        except TemporaryError as exc:
+                            server_delay = exc.delay
+                            return Result(State.ERROR, exc.reason)
+
+                    return await execute(store, plan, Mode.CHECK_ONLY, read_once), server_delay
+
+                check_until = check_at + timedelta(seconds=MORNING_WINDOW_SECONDS)
+                result = await morning_checks(
+                    execute_once, notify_during_checks, window_seconds=(check_until - datetime.now(TZ)).total_seconds(),
+                )
+                if handoff and result.state is State.AVAILABLE:
+                    if quotes is None:
+                        await telegram.notify_handoff(plan, ready=False, window_minutes=HANDOFF_WINDOW_MINUTES)
+                    else:
+                        with store.locked():
+                            result = await manual_handoff(
+                                page, plan, traveler, document, quotes, store, telegram, config.execution.step_delay_seconds,
+                            )
+        except (StopWorkflow, TemporaryError, PlaywrightError) as exc:
+            if isinstance(exc, StopWorkflow):
+                failure = exc.result
+            else:
+                failure = Result(State.ERROR, exc.reason if isinstance(exc, TemporaryError) else Reason.WEBSITE)
+
+            async def failed_setup():
+                return failure
+
+            result = await execute(store, plan, Mode.CHECK_ONLY, failed_setup)
+            await notify(result)
         return show(result)
 
     if mode is Mode.DRY_RUN:

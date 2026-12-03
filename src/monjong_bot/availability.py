@@ -1,5 +1,5 @@
 import re
-from datetime import date
+from datetime import date, timedelta
 from urllib.parse import parse_qs, urlsplit
 
 from playwright.async_api import Error as PlaywrightError, Page, TimeoutError as PlaywrightTimeout
@@ -27,6 +27,13 @@ def challenge_marker(page: Page):
 
 
 async def visible_calendar(page: Page, target: Reservation, *, wait_seconds: int = 0, require_quota: bool = False) -> Result:
+    blocked = await wait_for_calendar(page, wait_seconds=wait_seconds)
+    if blocked is not None:
+        return blocked
+    return await inspect_arrival(page, target, require_quota=require_quota)
+
+
+async def wait_for_calendar(page: Page, *, wait_seconds: int = 0) -> Result | None:
     nav = page.locator(NAVIGATION)
     agreement = page.locator(AGREEMENTS).first
     challenge = challenge_marker(page)
@@ -49,12 +56,19 @@ async def visible_calendar(page: Page, target: Reservation, *, wait_seconds: int
         if await agreement.is_visible():
             return Result(State.MANUAL_ACTION_REQUIRED, Reason.AGREEMENT)
 
-    return await inspect_arrival(page, target, require_quota=require_quota)
+    return None
 
 
 async def inspect_arrival(
     page: Page, target: Reservation, *, arrival_only: bool = False, require_quota: bool = False,
 ) -> Result:
+    blocked = await prepare_arrival_calendar(page, target)
+    if blocked is not None:
+        return blocked
+    return await select_arrival(page, target, arrival_only=arrival_only, require_quota=require_quota)
+
+
+async def prepare_arrival_calendar(page: Page, target: Reservation) -> Result | None:
     nav = page.locator(NAVIGATION)
     challenge = challenge_marker(page)
     route = page.get_by_role("radio", name=target.route, exact=True)
@@ -70,11 +84,26 @@ async def inspect_arrival(
         return Result(State.UNKNOWN, Reason.MONTH_UNVERIFIED)
     if await challenge.is_visible():
         return Result(State.MANUAL_ACTION_REQUIRED, Reason.CHALLENGE)
+    return None
 
-    day = target.start_date
+
+def day_tile(page: Page, day: date):
     label = f"{day.day} {MONTHS[day.month - 1]} {day.year + 543}"
     tile = page.locator("button.react-calendar__tile:not(.react-calendar__month-view__days__day--neighboringMonth):visible")
-    tile = tile.filter(has=page.locator(f'abbr[aria-label="{label}"]'))
+    return tile.filter(has=page.locator(f'abbr[aria-label="{label}"]'))
+
+
+async def select_arrival(
+    page: Page, target: Reservation, *, arrival_only: bool = False, require_quota: bool = False,
+) -> Result:
+    challenge = challenge_marker(page)
+    route = page.get_by_role("radio", name=target.route, exact=True)
+    if await challenge.is_visible():
+        return Result(State.MANUAL_ACTION_REQUIRED, Reason.CHALLENGE)
+    if await route.count() != 1 or not await route.is_checked():
+        return Result(State.UNKNOWN, Reason.ROUTE_UNVERIFIED)
+    day = target.start_date
+    tile = day_tile(page, day)
     if await tile.count() != 1:
         return Result(State.UNKNOWN, Reason.CALENDAR_UNVERIFIED)
     full = page.get_by_text("จองสิทธิ์แล้ว", exact=True).filter(visible=True)
@@ -115,6 +144,18 @@ async def inspect_arrival(
     ):
         return Result(State.AVAILABLE)
     return Result(State.UNKNOWN, Reason.CALENDAR_UNVERIFIED)
+
+
+async def switch_away_from_arrival(page: Page, day: date) -> bool:
+    for distance in range(1, 31):
+        for offset in (distance, -distance):
+            other = day + timedelta(days=offset)
+            if other.month != day.month:
+                continue
+            tile = day_tile(page, other)
+            if await tile.count() == 1 and await tile.is_enabled():
+                return await read_site_quota(page, tile, other) is not None
+    return False
 
 
 async def read_site_quota(page: Page, tile, day: date) -> int | None:

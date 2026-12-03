@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from monjong_bot.cli import schedule_due
+from monjong_bot.cli import scheduled_start
 from monjong_bot.config import (
     TZ, Mode, Traveler, configured_mode, load_config, load_environment, load_traveler, require_auto_book,
 )
@@ -115,16 +115,18 @@ def test_identification_image_validation(tmp_path, kind):
 
 
 @pytest.mark.parametrize(("time_of_day", "due"), [
-    (time(7, 59, 59), False),
+    (time(7, 58, 59), False),
+    (time(7, 59, 0), True),
+    (time(7, 59, 59), True),
     (time(8, 0, 0), True),
     (time(8, 0, 59), True),
     (time(8, 1, 0), False),
 ])
 def test_scheduler_gate_in_bangkok(time_of_day, due):
     now = datetime.combine(datetime(2026, 12, 1).date(), time_of_day, tzinfo=TZ)
-    assert schedule_due(now, time(8)) is due
+    assert (scheduled_start(now, time(8)) is not None) is due
 
 
 def test_scheduler_skips_wednesday_even_when_time_matches():
-    assert not schedule_due(datetime(2026, 12, 2, 8, tzinfo=TZ), time(8))
-    assert schedule_due(datetime(2026, 12, 3, 8, tzinfo=TZ), time(8))
+    assert scheduled_start(datetime(2026, 12, 2, 7, 59, tzinfo=TZ), time(8)) is None
+    assert scheduled_start(datetime(2026, 12, 3, 7, 59, tzinfo=TZ), time(8)) == datetime(2026, 12, 3, 8, tzinfo=TZ)

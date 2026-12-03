@@ -1,8 +1,8 @@
 [Unit]
-Description=Check Mon Jong at 08:00 Bangkok time
+Description=Prepare the Mon Jong calendar for the morning check
 
 [Timer]
-OnCalendar=Mon,Tue,Thu,Fri,Sat,Sun *-*-* @TIME@ Asia/Bangkok
+OnCalendar=@DAYS@ *-*-* @TIME@ Asia/Bangkok
 AccuracySec=1s
 Persistent=false
 

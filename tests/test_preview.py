@@ -6,12 +6,13 @@ from unittest.mock import AsyncMock
 import pytest
 from playwright.async_api import async_playwright
 
+from monjong_bot.availability import inspect_arrival
 from monjong_bot.browser import official_page
-from monjong_bot.cli import dispatch, parser
+from monjong_bot.cli import dispatch, manual_handoff, parser
 from monjong_bot.config import URL, Traveler
-from monjong_bot.preview import prepare
+from monjong_bot.preview import open_calendar, prepare
 from monjong_bot.simulation import TEST_DOCUMENT, TEST_TRAVELER
-from monjong_bot.state import Reason, State
+from monjong_bot.state import Reason, State, Store
 
 FIXTURE = Path(__file__).parent / "fixtures/preview.html"
 
@@ -120,5 +121,66 @@ def test_official_browser_blocks_form_writes_and_third_party_reads():
                 async with page.expect_event("requestfailed", predicate=lambda request: request.url == destination) as failure:
                     await page.evaluate("([url, method]) => fetch(url, {method}).catch(() => {})", [destination, method])
                 assert (await failure.value).failure.startswith("net::ERR_BLOCKED_BY_CLIENT")
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(("quotes_loaded", "checkbox_visible", "reason"), [
+    (True, True, Reason.REVIEW_READY),
+    (True, False, Reason.RECAPTCHA_UNAVAILABLE),
+    (False, False, Reason.SERVICE_QUOTES),
+])
+def test_handoff_notifies_after_review_and_leaves_confirmation_to_operator(
+    plan, tmp_path, monkeypatch, quotes_loaded, checkbox_visible, reason,
+):
+    anchor = "https://www.google.com/recaptcha/api2/anchor"
+    monkeypatch.setattr("monjong_bot.cli.RECAPTCHA_WAIT_MS", 1_500)
+
+    async def run():
+        trip = plan.model_copy(update={"start_date": date(2027, 1, 5), "end_date": date(2027, 1, 6)})
+        store = Store(tmp_path / "state", trip)
+        traveler = Traveler.model_validate(TEST_TRAVELER)
+        async with official_page(headless=True, manual_review=True) as page:
+            await page.context.set_offline(True)
+            await page.route(URL, lambda route: route.fulfill(
+                content_type="text/html", body=FIXTURE.read_text(encoding="utf-8"),
+            ))
+            widget = '<input type="checkbox">' if checkbox_visible else '<p>reCAPTCHA load error</p>'
+            await page.route(anchor, lambda route: route.fulfill(content_type="text/html", body=widget))
+            await page.goto(URL)
+            await page.evaluate("""anchor => {
+                const next = document.getElementById('from-services');
+                const advance = next.onclick;
+                next.onclick = () => {
+                    advance();
+                    const widget = document.createElement('iframe');
+                    widget.src = anchor;
+                    document.getElementById('final').append(widget);
+                };
+            }""", anchor)
+            await open_calendar(page, accept_terms=True, confirm_self_certification=True)
+            assert (await inspect_arrival(page, trip, arrival_only=True)).state is State.AVAILABLE
+
+            async def notify(reservation, *, ready, window_minutes, failure_reason=Reason.NONE):
+                assert reservation == trip
+                assert ready is (reason is Reason.REVIEW_READY)
+                assert failure_reason is (Reason.NONE if ready else reason)
+                assert await page.locator('#submit').is_visible() is quotes_loaded
+                assert await page.locator('#inputGroupFile1').evaluate('(input) => input.files.length') == 1
+                assert not await page.locator('body').get_attribute('data-submitted')
+                if checkbox_visible:
+                    assert not await page.frame_locator('iframe').get_by_role('checkbox').is_checked()
+                if ready:
+                    assert await page.get_by_placeholder('กรอกอีเมล').input_value() == TEST_TRAVELER['email']
+                    assert store.status().reason is Reason.REVIEW_READY
+                    await page.close()
+
+            telegram = AsyncMock()
+            telegram.notify_handoff.side_effect = notify
+            quotes = AsyncMock()
+            quotes.loaded.return_value = quotes_loaded
+            await manual_handoff(page, trip, traveler, TEST_DOCUMENT, quotes, store, telegram, 0)
+            telegram.notify_handoff.assert_awaited_once()
+            assert store.status().reason is reason
 
     asyncio.run(run())

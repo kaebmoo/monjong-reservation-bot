@@ -4,7 +4,7 @@ import json
 import httpx
 import pytest
 
-from monjong_bot.config import Notification
+from monjong_bot.config import Notification, URL
 from monjong_bot.notification import Telegram
 from monjong_bot.state import Reason, Result, State
 
@@ -18,7 +18,7 @@ ENV = {
 
 
 @pytest.mark.parametrize("result", [
-    Result(State.AVAILABLE), Result(State.FAILED), Result(State.ERROR),
+    Result(State.AVAILABLE), Result(State.FAILED), Result(State.ERROR), Result(State.ERROR, Reason.RATE_LIMIT),
     Result(State.MANUAL_ACTION_REQUIRED, Reason.AGREEMENT),
     Result(State.SUBMISSION_UNKNOWN, Reason.UNCERTAIN),
     Result(State.SUCCESS, reference="TEST-ABC", at="2026-12-01T08:00:00+07:00"),
@@ -33,6 +33,8 @@ def test_telegram_messages_include_only_operational_data(plan, result):
             assert ENV[key] not in payload["text"]
         if result.state is State.SUCCESS:
             assert "TEST-ABC" in payload["text"]
+        if result.reason is Reason.RATE_LIMIT:
+            assert "HTTP 429" in payload["text"]
         return httpx.Response(200, json={"ok": True})
 
     telegram = Telegram(Notification(), ENV, transport=httpx.MockTransport(respond))
@@ -53,6 +55,17 @@ def test_unavailable_notification_is_opt_in(plan):
     settings = Notification(notify_on_unavailable=True)
     asyncio.run(Telegram(settings, ENV, transport=transport).notify(plan, result))
     assert len(requests) == 1
+
+
+def test_handoff_without_recaptcha_links_to_the_official_booking_page(plan):
+    def respond(request):
+        message = json.loads(request.content)["text"]
+        assert "reCAPTCHA ไม่แสดง" in message
+        assert message.endswith(URL)
+        return httpx.Response(200, json={"ok": True})
+
+    telegram = Telegram(Notification(), ENV, transport=httpx.MockTransport(respond))
+    asyncio.run(telegram.notify_handoff(plan, ready=False, window_minutes=30, failure_reason=Reason.RECAPTCHA_UNAVAILABLE))
 
 
 @pytest.mark.parametrize(("code", "body"), [(401, {"ok": False}), (200, {"ok": False}), (429, {"ok": False})])

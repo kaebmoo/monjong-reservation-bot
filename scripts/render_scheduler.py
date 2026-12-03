@@ -1,10 +1,11 @@
 import argparse
 import json
 import plistlib
+from datetime import date, datetime
 from pathlib import Path
 
 from monjong_bot.cli import config_path
-from monjong_bot.config import load_config
+from monjong_bot.config import CALENDAR_PREPARE_LEAD, load_config
 from monjong_bot.security import ConfigurationError
 
 
@@ -12,6 +13,10 @@ def render(platform: str, output: Path, root: Path, runtime: Path | None = None)
     run = str(root / "scripts/run.sh")
     config = load_config(config_path(None))
     clock = config.execution.check_time
+    anchor = date(2000, 1, 2)
+    preparation = datetime.combine(anchor, clock) - CALENDAR_PREPARE_LEAD
+    shift = (preparation.date() - anchor).days
+    weekdays = [(day + shift) % 7 for day in (0, 1, 2, 4, 5, 6) if (day + shift) % 7 != 3]
     output.mkdir(parents=True, exist_ok=True)
     if platform == "macos":
         if clock.second:
@@ -28,8 +33,8 @@ def render(platform: str, output: Path, root: Path, runtime: Path | None = None)
                 "scheduled",
             ]
         plist["StartCalendarInterval"] = [
-            {"Weekday": weekday, "Hour": clock.hour, "Minute": clock.minute}
-            for weekday in (0, 1, 2, 4, 5, 6)
+            {"Weekday": weekday, "Hour": preparation.hour, "Minute": preparation.minute}
+            for weekday in weekdays
         ]
         (output / template.name).write_bytes(plistlib.dumps(plist))
     else:
@@ -37,7 +42,9 @@ def render(platform: str, output: Path, root: Path, runtime: Path | None = None)
         for name in ("monjong-bot.service", "monjong-bot.timer"):
             rendered = (source / name).read_text(encoding="utf-8")
             rendered = rendered.replace("@RUN@", json.dumps(run.replace("%", "%%"), ensure_ascii=False))
-            rendered = rendered.replace("@TIME@", clock.isoformat())
+            rendered = rendered.replace("@TIME@", preparation.time().isoformat())
+            names = ("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+            rendered = rendered.replace("@DAYS@", ",".join(names[day] for day in sorted(weekdays, key=lambda d: (d - 1) % 7)))
             (output / name).write_text(rendered, encoding="utf-8")
 
 
