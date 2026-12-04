@@ -101,15 +101,10 @@ def show(result: Result) -> int:
     return 0
 
 
-async def morning_checks(execute_once, notify, *, window_seconds: float = MORNING_WINDOW_SECONDS) -> Result:
-    seen = set()
+async def morning_checks(execute_once, *, window_seconds: float = MORNING_WINDOW_SECONDS) -> Result:
     deadline = monotonic() + window_seconds
     while True:
         result, server_delay = await execute_once()
-        key = (result.state, result.reason)
-        if key not in seen:
-            await notify(result)
-            seen.add(key)
         if (
             result.state in {State.AVAILABLE, State.SUCCESS, State.SUBMISSION_UNKNOWN, State.EXPIRED, State.MANUAL_ACTION_REQUIRED}
             or result.reason in {Reason.WEDNESDAY, Reason.LEAD_TIME}
@@ -265,11 +260,11 @@ async def dispatch(args: argparse.Namespace) -> int:
         before = store.status()
         if before.state in {State.SUCCESS, State.SUBMISSION_UNKNOWN, State.EXPIRED}:
             return show(before)
-        notify = partial(telegram.notify, plan)
+        attempts = 0
         try:
             if before.state is State.SUBMITTING or calendar_rule(plan, check_at.date()) is not None:
                 result = await execute(store, plan, Mode.CHECK_ONLY, attempt, now=check_at.date())
-                await notify(result)
+                await telegram.notify_morning(plan, result, attempts=attempts)
                 return show(result)
 
             handoff = handoff_enabled(plan, env)
@@ -284,10 +279,6 @@ async def dispatch(args: argparse.Namespace) -> int:
                 except ConfigurationError:
                     LOGGER.warning("MANUAL_HANDOFF_CONFIG_INVALID")
 
-            async def notify_during_checks(result):
-                if not handoff or result.state is not State.AVAILABLE:
-                    await notify(result)
-
             async with prepared_calendar(plan, enter_calendar, service_quotes=quotes) as (page, read):
                 LOGGER.info("CALENDAR_READY target_time=%s", check_at.isoformat())
                 while (delay := (check_at - datetime.now(TZ)).total_seconds()) > 0:
@@ -299,7 +290,8 @@ async def dispatch(args: argparse.Namespace) -> int:
                     server_delay = 0
 
                     async def read_once():
-                        nonlocal server_delay
+                        nonlocal attempts, server_delay
+                        attempts += 1
                         try:
                             return await read()
                         except TemporaryError as exc:
@@ -310,7 +302,7 @@ async def dispatch(args: argparse.Namespace) -> int:
 
                 check_until = check_at + timedelta(seconds=MORNING_WINDOW_SECONDS)
                 result = await morning_checks(
-                    execute_once, notify_during_checks, window_seconds=(check_until - datetime.now(TZ)).total_seconds(),
+                    execute_once, window_seconds=(check_until - datetime.now(TZ)).total_seconds(),
                 )
                 if handoff and result.state is State.AVAILABLE:
                     if quotes is None:
@@ -320,6 +312,7 @@ async def dispatch(args: argparse.Namespace) -> int:
                             result = await manual_handoff(
                                 page, plan, traveler, document, quotes, store, telegram, config.execution.step_delay_seconds,
                             )
+                    return show(result)
         except (StopWorkflow, TemporaryError, PlaywrightError) as exc:
             if isinstance(exc, StopWorkflow):
                 failure = exc.result
@@ -330,7 +323,7 @@ async def dispatch(args: argparse.Namespace) -> int:
                 return failure
 
             result = await execute(store, plan, Mode.CHECK_ONLY, failed_setup)
-            await notify(result)
+        await telegram.notify_morning(plan, result, attempts=attempts)
         return show(result)
 
     if mode is Mode.DRY_RUN:

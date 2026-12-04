@@ -16,6 +16,17 @@ REASONS = {
     Reason.STAY_UNVERIFIED: "ปฏิทินยังยืนยันวันเดินทางกลับไม่ได้",
     Reason.UNCERTAIN: "กรุณาตรวจสอบรายการเดิมในหน้าตรวจสอบใบลงทะเบียน",
 }
+MORNING_OUTCOMES = {
+    State.AVAILABLE: "พบที่ว่าง กรุณาเปิดเว็บทางการเพื่อจองด้วยตัวเอง",
+    State.UNAVAILABLE: "ยังไม่พบที่ว่าง",
+    State.EXPIRED: "ข้ามการตรวจ เพราะถึงวันเดินทางแล้ว",
+}
+MORNING_REASONS = {
+    Reason.FULL: "วันที่เลือกยังเต็ม",
+    Reason.LEAD_TIME: "ข้ามการตรวจ เพราะเหลือเวลาไม่ถึง 5 วันก่อนวันเดินทาง",
+    Reason.WEDNESDAY: "ข้ามการตรวจ เพราะวันเดินทางเป็นวันที่เว็บไซต์ปิดจอง",
+    Reason.RATE_LIMIT: "ยังสรุปโควตาไม่ได้ เว็บไซต์จำกัดความถี่ (HTTP 429)",
+}
 
 
 class Telegram:
@@ -80,7 +91,7 @@ class Telegram:
         dates = f"{reservation.start_date:%d/%m/%Y} – {reservation.end_date:%d/%m/%Y}"
         if ready:
             text = (
-                f"ม่อนจอง {dates} ถึงหน้าทบทวนแล้ว\n"
+                f"ม่อนจอง {dates} พบที่ว่างและถึงหน้าทบทวนแล้ว\n"
                 f"เปิดหน้าต่าง Chromium ที่บอตเตรียมไว้บน Mac ภายใน {window_minutes} นาที "
                 "ตรวจข้อมูลและค่าใช้จ่าย แล้วรับทราบเงื่อนไข ทำ reCAPTCHA และกดยืนยันการจองด้วยตัวเอง"
             )
@@ -88,6 +99,18 @@ class Telegram:
             step = "ถึงหน้าทบทวนแต่ reCAPTCHA ไม่แสดง" if failure_reason is Reason.RECAPTCHA_UNAVAILABLE else "เตรียมหน้าทบทวนไม่สำเร็จ"
             text = f"ม่อนจอง {dates} พบที่ว่าง {step} กรุณาเปิดเว็บทางการในเบราว์เซอร์ปกติเพื่อจองเอง\n{URL}"
         await self.send(text)
+
+    async def notify_morning(self, reservation: Reservation, result: Result, *, attempts: int) -> None:
+        if not self.settings.telegram_enabled:
+            return
+        outcome = MORNING_REASONS.get(result.reason) or MORNING_OUTCOMES.get(result.state, "ยังสรุปโควตาไม่ได้")
+        text = f"รายงานรอบเช้าม่อนจอง\nวันเข้า {reservation.start_date:%d/%m/%Y}\nตรวจโควตา {attempts} ครั้ง\n{outcome}"
+        if result.reason not in MORNING_REASONS and result.reason in REASONS:
+            text += f"\n{REASONS[result.reason]}"
+        if result.state in (State.AVAILABLE, State.MANUAL_ACTION_REQUIRED, State.SUBMISSION_UNKNOWN):
+            text += f"\n{URL}"
+        if await self.send(text):
+            LOGGER.info("MORNING_REPORT_SENT attempts=%s state=%s", attempts, result.state)
 
 
 # HTTPX logs request URLs, which include the Telegram token.

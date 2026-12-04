@@ -57,6 +57,27 @@ def test_unavailable_notification_is_opt_in(plan):
     assert len(requests) == 1
 
 
+@pytest.mark.parametrize(("result", "outcome"), [
+    (Result(State.UNAVAILABLE, Reason.FULL), "วันที่เลือกยังเต็ม"),
+    (Result(State.AVAILABLE), "พบที่ว่าง"),
+    (Result(State.ERROR, Reason.RATE_LIMIT), "ยังสรุปโควตาไม่ได้"),
+])
+def test_morning_report_sends_final_outcome_and_attempt_count(plan, result, outcome):
+    messages = []
+
+    def respond(request):
+        messages.append(json.loads(request.content)["text"])
+        return httpx.Response(200, json={"ok": True})
+
+    transport = httpx.MockTransport(respond)
+    asyncio.run(Telegram(Notification(telegram_enabled=False), ENV, transport=transport).notify_morning(plan, result, attempts=12))
+    assert not messages
+    telegram = Telegram(Notification(notify_on_unavailable=False), ENV, transport=transport)
+    asyncio.run(telegram.notify_morning(plan, result, attempts=12))
+    assert len(messages) == 1
+    assert all(text in messages[0] for text in ("09/01/2027", "ตรวจโควตา 12 ครั้ง", outcome))
+
+
 def test_handoff_without_recaptcha_links_to_the_official_booking_page(plan):
     def respond(request):
         message = json.loads(request.content)["text"]

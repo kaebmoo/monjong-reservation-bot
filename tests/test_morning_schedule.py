@@ -11,7 +11,7 @@ from monjong_bot.simulation import TEST_DOCUMENT, TEST_TRAVELER
 from monjong_bot.state import Reason, Result, State
 
 
-def test_full_calendar_polls_for_three_minutes_and_reports_a_result_once(monkeypatch):
+def test_full_calendar_polls_for_three_minutes(monkeypatch):
     now = 10.0
     started = []
     full = Result(State.UNAVAILABLE, Reason.FULL)
@@ -28,12 +28,10 @@ def test_full_calendar_polls_for_three_minutes_and_reports_a_result_once(monkeyp
 
     monkeypatch.setattr("monjong_bot.cli.monotonic", lambda: now)
     monkeypatch.setattr("monjong_bot.cli.asyncio.sleep", sleep)
-    notify = AsyncMock()
-    assert asyncio.run(morning_checks(attempt, notify)) == full
+    assert asyncio.run(morning_checks(attempt)) == full
     assert now == 190.0
     assert len(started) == 12
     assert all(b - a == 15.5 for a, b in zip(started, started[1:]))
-    notify.assert_awaited_once_with(full)
 
 
 @pytest.mark.parametrize("retry_delay", [75, 135])
@@ -42,13 +40,11 @@ def test_morning_checks_respect_server_retry_after(monkeypatch, retry_delay):
     available = Result(State.AVAILABLE)
     full = Result(State.UNAVAILABLE, Reason.FULL)
     attempt = AsyncMock(side_effect=[(error, retry_delay), (full, 0), (available, 0)])
-    notify = AsyncMock()
     sleep = AsyncMock()
     monkeypatch.setattr("monjong_bot.cli.monotonic", lambda: 0)
     monkeypatch.setattr("monjong_bot.cli.asyncio.sleep", sleep)
-    assert asyncio.run(morning_checks(attempt, notify)) == available
+    assert asyncio.run(morning_checks(attempt)) == available
     assert [call.args for call in sleep.await_args_list] == [(retry_delay,), (15,)]
-    assert [call.args for call in notify.await_args_list] == [(error,), (full,), (available,)]
 
 
 @pytest.mark.parametrize(("result", "delay"), [
@@ -64,7 +60,7 @@ def test_morning_checks_stop_on_terminal_or_site_safeguards(monkeypatch, result,
     attempt = AsyncMock(return_value=(result, delay))
     sleep = AsyncMock()
     monkeypatch.setattr("monjong_bot.cli.asyncio.sleep", sleep)
-    assert asyncio.run(morning_checks(attempt, AsyncMock())) == result
+    assert asyncio.run(morning_checks(attempt)) == result
     attempt.assert_awaited_once()
     sleep.assert_not_awaited()
 
@@ -73,6 +69,11 @@ def test_morning_checks_stop_on_terminal_or_site_safeguards(monkeypatch, result,
 def test_scheduled_command_checks_only_in_the_fixed_window(monkeypatch, tmp_path, prep_overrun):
     now = datetime(2026, 12, 3, 7, 59, tzinfo=TZ)
     actions = []
+
+    async def report(plan, result, *, attempts):
+        assert now.strftime("%H:%M:%S") == "08:03:00"
+        assert (result.state, result.reason) == (State.UNAVAILABLE, Reason.FULL)
+        assert attempts == 12
 
     class Clock(datetime):
         @classmethod
@@ -102,7 +103,8 @@ def test_scheduled_command_checks_only_in_the_fixed_window(monkeypatch, tmp_path
     monkeypatch.setattr("monjong_bot.cli.monotonic", lambda: now.timestamp())
     monkeypatch.setattr("monjong_bot.cli.asyncio.sleep", sleep)
     monkeypatch.setattr("monjong_bot.cli.prepared_calendar", calendar)
-    monkeypatch.setattr("monjong_bot.cli.Telegram.notify", AsyncMock())
+    notify = AsyncMock(side_effect=report)
+    monkeypatch.setattr("monjong_bot.cli.Telegram.notify_morning", notify)
     dotenv = tmp_path / ".env"
     dotenv.touch(mode=0o600)
     args = parser().parse_args([
@@ -117,6 +119,7 @@ def test_scheduled_command_checks_only_in_the_fixed_window(monkeypatch, tmp_path
         for delay in range(prep_overrun, 180, 15)
     ]
     assert now.strftime("%H:%M:%S") == "08:03:00"
+    notify.assert_awaited_once()
 
 
 @pytest.mark.parametrize("handoff_date", ["2027-01-09", "2027-01-05"])
@@ -158,7 +161,7 @@ def test_scheduled_vacancy_hands_off_the_same_page_only_for_authorized_date(monk
     monkeypatch.setattr("monjong_bot.reservation.datetime", Clock)
     monkeypatch.setattr("monjong_bot.cli.prepared_calendar", calendar)
     monkeypatch.setattr("monjong_bot.cli.manual_handoff", prepare)
-    monkeypatch.setattr("monjong_bot.cli.Telegram.notify", notify)
+    monkeypatch.setattr("monjong_bot.cli.Telegram.notify_morning", notify)
     dotenv = tmp_path / ".env"
     dotenv.touch(mode=0o600)
     args = parser().parse_args([
@@ -168,3 +171,6 @@ def test_scheduled_vacancy_hands_off_the_same_page_only_for_authorized_date(monk
     assert asyncio.run(dispatch(args)) == (2 if authorized else 0)
     assert prepare.await_count == int(authorized)
     assert notify.await_count == int(not authorized)
+    if not authorized:
+        assert notify.await_args.args[1].state is State.AVAILABLE
+        assert notify.await_args.kwargs == {"attempts": 1}
