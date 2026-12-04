@@ -20,6 +20,7 @@ browser-data/
 *.png
 *.pdf
 .venv/
+/.vscode/settings.json
 __pycache__/
 .pytest_cache/
 *.egg-info/
