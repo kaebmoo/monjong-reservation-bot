@@ -7,6 +7,7 @@ from pydantic import ValidationError
 from monjong_bot.cli import scheduled_start
 from monjong_bot.config import (
     TZ, Mode, Traveler, configured_mode, load_config, load_environment, load_traveler, require_auto_book,
+    system_browser_handoff,
 )
 from monjong_bot.security import ConfigurationError
 from monjong_bot.simulation import TEST_DOCUMENT, TEST_TRAVELER
@@ -127,6 +128,14 @@ def test_scheduler_gate_in_bangkok(time_of_day, due):
     assert (scheduled_start(now, time(8)) is not None) is due
 
 
-def test_scheduler_skips_wednesday_even_when_time_matches():
-    assert scheduled_start(datetime(2026, 12, 2, 7, 59, tzinfo=TZ), time(8)) is None
+def test_scheduler_runs_every_day_including_wednesday():
+    assert scheduled_start(datetime(2026, 12, 2, 7, 59, tzinfo=TZ), time(8)) == datetime(2026, 12, 2, 8, tzinfo=TZ)
     assert scheduled_start(datetime(2026, 12, 3, 7, 59, tzinfo=TZ), time(8)) == datetime(2026, 12, 3, 8, tzinfo=TZ)
+
+
+def test_handoff_browser_option_rejects_unknown_values():
+    assert not system_browser_handoff({})
+    assert not system_browser_handoff({"CHECK_HANDOFF_BROWSER": "chromium"})
+    assert system_browser_handoff({"CHECK_HANDOFF_BROWSER": "system"})
+    with pytest.raises(ConfigurationError):
+        system_browser_handoff({"CHECK_HANDOFF_BROWSER": "safari"})

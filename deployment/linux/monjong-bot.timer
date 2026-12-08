@@ -2,7 +2,7 @@
 Description=Prepare the Mon Jong calendar for the morning check
 
 [Timer]
-OnCalendar=@DAYS@ *-*-* @TIME@ Asia/Bangkok
+OnCalendar=*-*-* @TIME@ Asia/Bangkok
 AccuracySec=1s
 Persistent=false
 

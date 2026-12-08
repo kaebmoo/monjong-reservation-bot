@@ -4,6 +4,7 @@ import logging
 import os
 import sqlite3
 import sys
+import webbrowser
 from dataclasses import asdict
 from datetime import date, datetime, timedelta
 from functools import partial
@@ -14,8 +15,8 @@ from playwright.async_api import Error as PlaywrightError, TimeoutError as Playw
 
 from .browser import ServiceQuotes, TemporaryError, live_check, prepared_calendar, with_retries
 from .config import (
-    CALENDAR_PREPARE_LEAD, TZ, Mode, configured_mode, handoff_enabled, load_config, load_environment, load_traveler,
-    require_auto_book,
+    CALENDAR_PREPARE_LEAD, TZ, URL, Mode, configured_mode, handoff_enabled, load_config, load_environment, load_traveler,
+    require_auto_book, system_browser_handoff,
 )
 from .logging_config import configure_logging
 from .notification import Telegram
@@ -86,7 +87,7 @@ def scheduled_start(now: datetime, at) -> datetime | None:
     today = datetime.combine(now.date(), at, tzinfo=TZ)
     for offset in (0, 1, -1):
         target = today + timedelta(days=offset)
-        if now.weekday() != 2 and target.weekday() != 2 and -CALENDAR_PREPARE_LEAD <= now - target < timedelta(minutes=1):
+        if -CALENDAR_PREPARE_LEAD <= now - target < timedelta(minutes=1):
             return target
     return None
 
@@ -201,7 +202,9 @@ async def dispatch(args: argparse.Namespace) -> int:
             load_traveler(env)
             load_configured_document(env)
             print("AUTO_BOOK validation is local. The live connector awaits verification.")
-        if handoff_enabled(config.reservation, env):
+        if system_browser_handoff(env):
+            print("SYSTEM_BROWSER_HANDOFF")
+        elif handoff_enabled(config.reservation, env):
             load_traveler(env)
             load_configured_document(env)
             print("MANUAL_HANDOFF_CONFIG_VALID")
@@ -257,6 +260,7 @@ async def dispatch(args: argparse.Namespace) -> int:
         return await with_retries(attempt, limit, config.execution.retry_delay_seconds)
 
     if check_at is not None:
+        system_browser = system_browser_handoff(env)
         before = store.status()
         if before.state in {State.SUCCESS, State.SUBMISSION_UNKNOWN, State.EXPIRED}:
             return show(before)
@@ -267,7 +271,7 @@ async def dispatch(args: argparse.Namespace) -> int:
                 await telegram.notify_morning(plan, result, attempts=attempts)
                 return show(result)
 
-            handoff = handoff_enabled(plan, env)
+            handoff = not system_browser and handoff_enabled(plan, env)
             quotes = None
             if handoff:
                 for flag in ("DEBUG", "PWDEBUG"):
@@ -304,6 +308,9 @@ async def dispatch(args: argparse.Namespace) -> int:
                 result = await morning_checks(
                     execute_once, window_seconds=(check_until - datetime.now(TZ)).total_seconds(),
                 )
+                if system_browser and result.state is State.AVAILABLE:
+                    # The operator completes the booking and reCAPTCHA in the OS default browser.
+                    LOGGER.info("SYSTEM_BROWSER_HANDOFF opened=%s", webbrowser.open(URL))
                 if handoff and result.state is State.AVAILABLE:
                     if quotes is None:
                         await telegram.notify_handoff(plan, ready=False, window_minutes=HANDOFF_WINDOW_MINUTES)

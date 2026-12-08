@@ -10,7 +10,9 @@ case "$(uname -s)" in
             exit 1
         fi
         directory="$HOME/Library/LaunchAgents"
-        runtime="$(.venv/bin/python scripts/stage_macos_scheduler.py "$HOME/Library/Application Support/MonJongReservation")"
+        base="$HOME/Library/Application Support/MonJongReservation"
+        runtime="$(.venv/bin/python scripts/stage_macos_scheduler.py "$base")"
+        [[ -d "$runtime" ]] || exit 1
         .venv/bin/python scripts/render_scheduler.py macos "$directory" --runtime "$runtime"
         plist="$directory/com.monjong.reservation.plist"
         plutil -lint "$plist"
@@ -20,6 +22,10 @@ case "$(uname -s)" in
         fi
         launchctl enable "$domain/com.monjong.reservation"
         launchctl bootstrap "$domain" "$plist"
+        # Earlier releases keep copies of traveler data. The job now runs only from the new one.
+        for old in "$base"/release-*; do
+            [[ "${old##*/}" == "${runtime##*/}" ]] || rm -rf -- "$old"
+        done
         ;;
     Linux)
         directory="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"

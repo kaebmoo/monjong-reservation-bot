@@ -11,12 +11,13 @@ from tempfile import mkdtemp
 from dotenv import set_key
 
 from monjong_bot.cli import config_path
-from monjong_bot.config import Traveler, handoff_enabled, load_config, load_environment, load_traveler
+from monjong_bot.config import Traveler, handoff_enabled, load_config, load_environment, load_traveler, system_browser_handoff
 from monjong_bot.security import private_directory
 from monjong_bot.upload import load_configured_document
 
 SCHEDULE_SETTINGS = (
     "CHECK_ACCEPT_TERMS",
+    "CHECK_HANDOFF_BROWSER",
     "CHECK_CONFIRM_SELF_CERTIFICATION",
     "CHECK_HANDOFF_DATE",
     "TELEGRAM_BOT_TOKEN",
@@ -35,7 +36,8 @@ def stage(runtime: Path) -> Path:
     env_path = Path(os.environ.get("MONJONG_ENV_FILE", ".env"))
     env = load_environment(env_path, required="MONJONG_ENV_FILE" in os.environ)
     document = None
-    if handoff_enabled(config.reservation, env):
+    # The system browser handoff needs no traveler data in the installed copy.
+    if not system_browser_handoff(env) and handoff_enabled(config.reservation, env):
         load_traveler(env)
         document = load_configured_document(env)
     release = Path(mkdtemp(prefix="release-", dir=runtime))

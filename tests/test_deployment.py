@@ -21,14 +21,12 @@ def test_default_schedulers_run_calendar_preparation_before_eight(tmp_path, plat
     if platform == "macos":
         plist = plistlib.loads((tmp_path / "com.monjong.reservation.plist").read_bytes())
         assert plist["ProgramArguments"] == [runner, "scheduled"]
-        assert plist["StartCalendarInterval"] == [
-            {"Weekday": day, "Hour": 7, "Minute": 59} for day in (0, 1, 2, 4, 5, 6)
-        ]
+        assert plist["StartCalendarInterval"] == {"Hour": 7, "Minute": 59}
         assert "RunAtLoad" not in plist
     else:
         timer = (tmp_path / "monjong-bot.timer").read_text()
         service = (tmp_path / "monjong-bot.service").read_text()
-        assert "OnCalendar=Mon,Tue,Thu,Fri,Sat,Sun *-*-* 07:59:00 Asia/Bangkok" in timer
+        assert "OnCalendar=*-*-* 07:59:00 Asia/Bangkok" in timer
         assert "AccuracySec=1s" in timer and "Persistent=false" in timer
         assert f'ExecStart=:/bin/bash "{runner}" scheduled' in service
 

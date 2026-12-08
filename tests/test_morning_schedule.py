@@ -1,12 +1,12 @@
 import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 
 from monjong_bot.cli import dispatch, morning_checks, parser
-from monjong_bot.config import TZ
+from monjong_bot.config import TZ, URL
 from monjong_bot.simulation import TEST_DOCUMENT, TEST_TRAVELER
 from monjong_bot.state import Reason, Result, State
 
@@ -122,11 +122,13 @@ def test_scheduled_command_checks_only_in_the_fixed_window(monkeypatch, tmp_path
     notify.assert_awaited_once()
 
 
-@pytest.mark.parametrize("handoff_date", ["2027-01-09", "2027-01-05"])
-def test_scheduled_vacancy_hands_off_the_same_page_only_for_authorized_date(monkeypatch, tmp_path, handoff_date):
+@pytest.mark.parametrize(("handoff_date", "browser"), [
+    ("2027-01-09", "chromium"), ("2027-01-05", "chromium"), ("2027-01-09", "system"),
+])
+def test_scheduled_vacancy_hands_off_the_same_page_only_for_authorized_date(monkeypatch, tmp_path, handoff_date, browser):
     now = datetime(2026, 12, 3, 8, tzinfo=TZ)
     available = Result(State.AVAILABLE)
-    authorized = handoff_date == "2027-01-09"
+    authorized = handoff_date == "2027-01-09" and browser == "chromium"
     page = object()
     attachment = tmp_path / TEST_DOCUMENT.name
     attachment.touch(mode=0o600)
@@ -134,7 +136,7 @@ def test_scheduled_vacancy_hands_off_the_same_page_only_for_authorized_date(monk
     for name, value in {
         **{f"TRAVELER_{key.upper()}": str(value) for key, value in TEST_TRAVELER.items()},
         "CHECK_HANDOFF_DATE": handoff_date, "CHECK_ACCEPT_TERMS": "true", "CHECK_CONFIRM_SELF_CERTIFICATION": "true",
-        "ID_CARD_FILE_PATH": str(attachment),
+        "ID_CARD_FILE_PATH": str(attachment), "CHECK_HANDOFF_BROWSER": browser,
     }.items():
         monkeypatch.setenv(name, value)
 
@@ -162,6 +164,8 @@ def test_scheduled_vacancy_hands_off_the_same_page_only_for_authorized_date(monk
     monkeypatch.setattr("monjong_bot.cli.prepared_calendar", calendar)
     monkeypatch.setattr("monjong_bot.cli.manual_handoff", prepare)
     monkeypatch.setattr("monjong_bot.cli.Telegram.notify_morning", notify)
+    opened = Mock(return_value=True)
+    monkeypatch.setattr("monjong_bot.cli.webbrowser.open", opened)
     dotenv = tmp_path / ".env"
     dotenv.touch(mode=0o600)
     args = parser().parse_args([
@@ -170,6 +174,7 @@ def test_scheduled_vacancy_hands_off_the_same_page_only_for_authorized_date(monk
     ])
     assert asyncio.run(dispatch(args)) == (2 if authorized else 0)
     assert prepare.await_count == int(authorized)
+    assert opened.call_args_list == ([call(URL)] if browser == "system" else [])
     assert notify.await_count == int(not authorized)
     if not authorized:
         assert notify.await_args.args[1].state is State.AVAILABLE

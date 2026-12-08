@@ -13,10 +13,7 @@ def render(platform: str, output: Path, root: Path, runtime: Path | None = None)
     run = str(root / "scripts/run.sh")
     config = load_config(config_path(None))
     clock = config.execution.check_time
-    anchor = date(2000, 1, 2)
-    preparation = datetime.combine(anchor, clock) - CALENDAR_PREPARE_LEAD
-    shift = (preparation.date() - anchor).days
-    weekdays = [(day + shift) % 7 for day in (0, 1, 2, 4, 5, 6) if (day + shift) % 7 != 3]
+    preparation = datetime.combine(date(2000, 1, 2), clock) - CALENDAR_PREPARE_LEAD
     output.mkdir(parents=True, exist_ok=True)
     if platform == "macos":
         if clock.second:
@@ -32,10 +29,7 @@ def render(platform: str, output: Path, root: Path, runtime: Path | None = None)
                 "--log-dir", str(runtime.parent / "logs"),
                 "scheduled",
             ]
-        plist["StartCalendarInterval"] = [
-            {"Weekday": weekday, "Hour": preparation.hour, "Minute": preparation.minute}
-            for weekday in weekdays
-        ]
+        plist["StartCalendarInterval"] = {"Hour": preparation.hour, "Minute": preparation.minute}
         (output / template.name).write_bytes(plistlib.dumps(plist))
     else:
         source = root / "deployment/linux"
@@ -43,8 +37,6 @@ def render(platform: str, output: Path, root: Path, runtime: Path | None = None)
             rendered = (source / name).read_text(encoding="utf-8")
             rendered = rendered.replace("@RUN@", json.dumps(run.replace("%", "%%"), ensure_ascii=False))
             rendered = rendered.replace("@TIME@", preparation.time().isoformat())
-            names = ("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
-            rendered = rendered.replace("@DAYS@", ",".join(names[day] for day in sorted(weekdays, key=lambda d: (d - 1) % 7)))
             (output / name).write_text(rendered, encoding="utf-8")
 
 

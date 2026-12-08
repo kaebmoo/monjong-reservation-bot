@@ -153,6 +153,13 @@ def load_traveler(env: dict[str, str], *, require_email: bool = True) -> Travele
     return traveler
 
 
+def system_browser_handoff(env: dict[str, str]) -> bool:
+    value = env.get("CHECK_HANDOFF_BROWSER", "chromium")
+    if value not in ("chromium", "system"):
+        raise ConfigurationError("CHECK_HANDOFF_BROWSER must be chromium or system.")
+    return value == "system"
+
+
 def handoff_enabled(reservation: Reservation, env: dict[str, str]) -> bool:
     return (
         env.get("CHECK_HANDOFF_DATE") == reservation.start_date.isoformat()
